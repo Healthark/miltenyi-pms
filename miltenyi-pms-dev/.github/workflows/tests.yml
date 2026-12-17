@@ -1,0 +1,124 @@
+# .github/workflows/tests.yml
+# Runs on every push and every pull request.
+# Job 1: the developers' backend tests (fast, in-memory database).
+# Job 2: starts the whole app on a fresh, throwaway database and runs the Playwright suite.
+# The result shows as a green tick or red cross on the commit and on the pull request.
+
+name: tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:        # adds a "Run workflow" button in the Actions tab
+
+concurrency:                # a newer push to the same branch cancels the older run
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests:
+    name: Backend tests (developers')
+    runs-on: ubuntu-latest
+    env:
+      SECRET_KEY: ${{ secrets.CI_SECRET_KEY }}
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres   # CONFIRM: only read at import; tests use in-memory DB
+      DB_SCHEMA: miltenyi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install backend + test tools
+        working-directory: backend
+        run: |
+          python -m venv venv
+          venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run backend tests
+        working-directory: backend
+        run: venv/bin/python -m pytest -v
+
+  ui-tests:
+    name: UI tests (Playwright)
+    needs: backend-tests          # skip the slow UI run if the backend is already broken
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:                   # throwaway database, deleted when the job ends
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    env:
+      # Backend
+      SECRET_KEY: ${{ secrets.CI_SECRET_KEY }}
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      DB_SCHEMA: miltenyi
+      # Automation (replaces .env.test, which is never committed)
+      BASE_URL: http://localhost:5173
+      API_URL: http://localhost:8000/api/v1
+      ADMIN_EMAIL: aanya.sharma@healthark.ai
+      MENTOR_EMAIL: rahul.verma@healthark.ai
+      MENTOR2_EMAIL: vikram.iyer@healthark.ai
+      STAFF_EMAIL: aarav.patel@healthark.ai
+      ADMIN_PASSWORD: ${{ secrets.SEED_PASSWORD }}
+      MENTOR_PASSWORD: ${{ secrets.SEED_PASSWORD }}
+      MENTOR2_PASSWORD: ${{ secrets.SEED_PASSWORD }}
+      STAFF_PASSWORD: ${{ secrets.SEED_PASSWORD }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Create the database schema
+        run: PGPASSWORD=postgres psql -h localhost -U postgres -c "CREATE SCHEMA IF NOT EXISTS miltenyi;"
+
+      - name: Backend - install, migrate, seed, start
+        working-directory: backend
+        run: |
+          python -m venv venv
+          venv/bin/pip install -r requirements.txt
+          venv/bin/alembic upgrade head
+          venv/bin/python miltenyi-test-seed.py
+          nohup venv/bin/uvicorn main:app --port 8000 > ../backend.log 2>&1 &
+
+      - name: Frontend - install, start
+        working-directory: frontend
+        run: |
+          npm ci
+          nohup npm run dev > ../frontend.log 2>&1 &
+
+      - name: Wait for both servers
+        run: npx --yes wait-on http://localhost:8000/docs http://localhost:5173 --timeout 120000
+
+      - name: Automation - install
+        working-directory: pms-automation
+        run: |
+          python -m venv venv
+          venv/bin/pip install -r requirements.txt
+          venv/bin/playwright install --with-deps chromium
+
+      - name: Run UI tests
+        working-directory: pms-automation
+        run: venv/bin/pytest -v --html=reports/report.html --self-contained-html
+
+      - name: Upload report, screenshots, traces and server logs
+        if: always()              # upload even when tests fail
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: |
+            pms-automation/reports/
+            pms-automation/test-results/
+            backend.log
+            frontend.log
+          retention-days: 14
