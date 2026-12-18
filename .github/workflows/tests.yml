@@ -30,12 +30,12 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install backend + test tools
-        working-directory: backend
+        working-directory: miltenyi-pms-dev/backend
         run: |
           python -m venv venv
           venv/bin/pip install -r requirements.txt -r requirements-dev.txt
       - name: Run backend tests
-        working-directory: backend
+        working-directory: miltenyi-pms-dev/backend
         run: venv/bin/python -m pytest -v
 
   ui-tests:
@@ -83,7 +83,7 @@ jobs:
         run: PGPASSWORD=postgres psql -h localhost -U postgres -c "CREATE SCHEMA IF NOT EXISTS miltenyi;"
 
       - name: Backend - install, migrate, seed, start
-        working-directory: backend
+        working-directory: miltenyi-pms-dev/backend
         run: |
           python -m venv venv
           venv/bin/pip install -r requirements.txt
@@ -92,7 +92,7 @@ jobs:
           nohup venv/bin/uvicorn main:app --port 8000 > ../backend.log 2>&1 &
 
       - name: Frontend - install, start
-        working-directory: frontend
+        working-directory: miltenyi-pms-dev/frontend
         run: |
           npm ci
           nohup npm run dev > ../frontend.log 2>&1 &
@@ -101,14 +101,14 @@ jobs:
         run: npx --yes wait-on http://localhost:8000/docs http://localhost:5173 --timeout 120000
 
       - name: Automation - install
-        working-directory: pms-automation
+        working-directory: miltenyi-pms-dev/pms-automation
         run: |
           python -m venv venv
           venv/bin/pip install -r requirements.txt
           venv/bin/playwright install --with-deps chromium
 
       - name: Run UI tests
-        working-directory: pms-automation
+        working-directory: miltenyi-pms-dev/pms-automation
         run: venv/bin/pytest -v --html=reports/report.html --self-contained-html
 
       - name: Upload report, screenshots, traces and server logs
@@ -117,8 +117,8 @@ jobs:
         with:
           name: test-report
           path: |
-            pms-automation/reports/
-            pms-automation/test-results/
-            backend.log
-            frontend.log
+            miltenyi-pms-dev/pms-automation/reports/
+            miltenyi-pms-dev/pms-automation/test-results/
+            miltenyi-pms-dev/backend.log
+            miltenyi-pms-dev/frontend.log
           retention-days: 14

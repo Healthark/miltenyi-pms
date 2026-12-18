@@ -4,4 +4,3 @@ reports/
 test-results/
 __pycache__/
 *.pyc
-.pytest_cache/
